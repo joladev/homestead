@@ -445,11 +445,17 @@ pub type ActiveSession {
     created: Timestamp,
     expires: Timestamp,
     is_current: Bool,
+    scopes: Option(List(String)),
   )
 }
 
-pub type RememberedApp {
-  RememberedApp(client_id: String, scopes: List(String))
+pub type ConnectedApp {
+  ConnectedApp(
+    client_id: String,
+    name: String,
+    remembered: List(String),
+    sessions: List(ActiveSession),
+  )
 }
 
 pub type AppPassword {
@@ -1242,33 +1248,50 @@ pub fn sessions() -> Query(List(ActiveSession)) {
   query(
     "_account.listSessions",
     [],
-    decode.at(["sessions"], {
-      decode.list({
-        use id <- decode.field("id", decode.string)
-        use app <- decode.field("clientName", decode.optional(decode.string))
-        use created <- decode.field("createdAt", date.decoder())
-        use expires <- decode.field("expiresAt", date.decoder())
-        use is_current <- decode.field("isCurrent", decode.bool)
+    decode.at(["sessions"], decode.list(session_decoder())),
+  )
+}
 
-        decode.success(ActiveSession(id:, app:, created:, expires:, is_current:))
+pub fn connected_apps() -> Query(List(ConnectedApp)) {
+  query(
+    "_account.listConnectedApps",
+    [],
+    decode.at(["apps"], {
+      decode.list({
+        use client_id <- decode.field("clientId", decode.string)
+        use name <- decode.field("clientName", decode.string)
+        use remembered <- decode.field(
+          "rememberedScopes",
+          decode.list(decode.string),
+        )
+        use sessions <- decode.field("sessions", decode.list(session_decoder()))
+
+        decode.success(ConnectedApp(client_id:, name:, remembered:, sessions:))
       })
     }),
   )
 }
 
-pub fn remembered_apps() -> Query(List(RememberedApp)) {
-  query(
-    "_account.listRememberedAppChoices",
-    [],
-    decode.at(["choices"], {
-      decode.list({
-        use client_id <- decode.field("clientId", decode.string)
-        use scopes <- decode.field("scopes", decode.list(decode.string))
-
-        decode.success(RememberedApp(client_id:, scopes:))
-      })
-    }),
+fn session_decoder() -> Decoder(ActiveSession) {
+  use id <- decode.field("id", decode.string)
+  use app <- decode.field("clientName", decode.optional(decode.string))
+  use created <- decode.field("createdAt", date.decoder())
+  use expires <- decode.field("expiresAt", date.decoder())
+  use is_current <- decode.field("isCurrent", decode.bool)
+  use scopes <- decode.optional_field(
+    "scopes",
+    None,
+    decode.optional(decode.list(decode.string)),
   )
+
+  decode.success(ActiveSession(
+    id:,
+    app:,
+    created:,
+    expires:,
+    is_current:,
+    scopes:,
+  ))
 }
 
 pub fn app_passwords() -> Query(List(AppPassword)) {
@@ -1821,9 +1844,9 @@ pub fn end_other_sessions() -> Command(Nil) {
   command("_account.revokeAllSessions", json.object([]))
 }
 
-pub fn forget_remembered_app(client_id: String) -> Command(Nil) {
+pub fn forget_app_choices(client_id: String) -> Command(Nil) {
   command(
-    "_account.forgetRememberedAppChoice",
+    "_account.revokeAppChoices",
     json.object([#("clientId", json.string(client_id))]),
   )
 }

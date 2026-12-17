@@ -162,14 +162,13 @@ fn open(
     }
 
     Access(Sessions) -> {
-      let #(page, effect) =
-        active_session.init(session, local_offset, active_session.Everything)
+      let #(page, effect) = active_session.init(session, local_offset, now)
 
       #(SessionsPage(page), effect.map(effect, SessionsProducedMessage))
     }
 
     Access(ConnectedApps) -> {
-      let #(page, effect) = connected_app.init(session, local_offset)
+      let #(page, effect) = connected_app.init(session, local_offset, now)
 
       #(
         ConnectedAppsPage(page),

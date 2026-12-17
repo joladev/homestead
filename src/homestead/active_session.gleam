@@ -1,11 +1,13 @@
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/duration.{type Duration}
+import gleam/time/timestamp.{type Timestamp}
 import homestead/browser
 import homestead/confirmation
 import homestead/date
 import homestead/layout
-import homestead/remote.{type Remote, Loading}
+import homestead/permission
+import homestead/remote.{type Remote, Failed, Loaded, Loading}
 import homestead/session.{type Departure, type Session}
 import homestead/tranquil.{type ActiveSession, type Problem}
 import lustre/attribute
@@ -15,16 +17,11 @@ import lustre/element/html
 import lustre/element/keyed
 import lustre/event
 
-pub type Filter {
-  Everything
-  ThroughApps
-}
-
 pub opaque type Model {
   Model(
     session: Session,
-    filter: Filter,
     local_offset: Duration,
+    now: Timestamp,
     sessions: Remote(List(ActiveSession)),
     action: Action,
     has_signed_out: Bool,
@@ -35,7 +32,7 @@ type Action {
   Idle
   Confirming(target: Target)
   Working
-  Refused(problem: Problem)
+  Refused(target: Target)
 }
 
 type Target {
@@ -46,13 +43,13 @@ type Target {
 pub fn init(
   session: Session,
   local_offset: Duration,
-  filter: Filter,
+  now: Timestamp,
 ) -> #(Model, Effect(Message)) {
   #(
     Model(
       session:,
-      filter:,
       local_offset:,
+      now:,
       sessions: Loading,
       action: Idle,
       has_signed_out: False,
@@ -74,7 +71,7 @@ pub opaque type Message {
   UserCancelledEnd(target: Target)
   UserConfirmedEnd(target: Target)
   UserClickedSignOut
-  ServerEndedSessions(result: Result(Nil, Problem))
+  ServerEndedSessions(target: Target, result: Result(Nil, Problem))
   ServerSignedOut
 }
 
@@ -110,7 +107,7 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
           OneSession(session:) -> tranquil.end_session(session.id)
           OtherSessions -> tranquil.end_other_sessions()
         },
-        ServerEndedSessions,
+        ServerEndedSessions(target, _),
       ),
     )
 
@@ -119,10 +116,13 @@ pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
       sign_out(model.session),
     )
 
-    ServerEndedSessions(result: Ok(Nil)) -> #(model, load(model.session))
+    ServerEndedSessions(target: _, result: Ok(Nil)) -> #(
+      model,
+      load(model.session),
+    )
 
-    ServerEndedSessions(result: Error(problem)) -> #(
-      Model(..model, action: Refused(problem:)),
+    ServerEndedSessions(target:, result: Error(_)) -> #(
+      Model(..model, action: Refused(target:)),
       effect.none(),
     )
 
@@ -145,92 +145,109 @@ fn sign_out(session: Session) -> Effect(Message) {
   browser.await(fn() { session.end(session) }, fn(_) { ServerSignedOut })
 }
 
-pub fn view(model: Model) -> Element(Message) {
-  layout.page([layout.title_section("sessions", [view_list(model)])])
+pub fn state(session: ActiveSession) -> Option(String) {
+  case session.is_current {
+    True -> Some("This session")
+    False -> None
+  }
 }
 
-pub fn view_list(model: Model) -> Element(Message) {
-  layout.block({
-    use sessions <- layout.rows(model.sessions, placeholders: 3)
-    {
-      let #(current, others) =
-        sessions
-        |> list.filter(fn(session) {
-          model.filter == Everything || session.app != None
-        })
-        |> list.partition(fn(session) { session.is_current })
-      let listed = list.append(current, others)
-
-      list.flatten([
-        case listed {
-          [] -> [
-            layout.note(
-              case model.filter {
-                Everything -> "No sessions"
-                ThroughApps -> "No connected apps"
-              },
-              [],
-            ),
-          ]
-          [_, ..] -> [
-            keyed.fragment(
-              list.map(listed, fn(session) {
-                #(session.id, view_session(session, model))
-              }),
-            ),
-          ]
-        },
-        case model.filter, listed, model.action {
-          Everything, [_, _, ..], Confirming(target: OtherSessions) -> [
-            confirmation.view(
-              question: "End all?",
-              consequence: "They will have to sign in again.",
-              accept: "End all sessions",
-              on_cancel: UserCancelledEnd(OtherSessions),
-              on_accept: UserConfirmedEnd(OtherSessions),
-            ),
-          ]
-          Everything, [_, _, ..], Idle
-          | Everything, [_, _, ..], Working
-          | Everything, [_, _, ..], Refused(_)
-          | Everything, [_, _, ..], Confirming(target: OneSession(_))
-          -> [
-            layout.actions_row([
-              html.button(
-                [
-                  attribute.id(end_button_id(OtherSessions)),
-                  attribute.class("action"),
-                  attribute.disabled(model.action == Working),
-                  event.on_click(UserClickedEnd(OtherSessions)),
-                ],
-                [html.text("End all sessions")],
-              ),
-            ]),
-          ]
-          Everything, [], _ | Everything, [_], _ | ThroughApps, _, _ -> []
-        },
-        case model.action {
-          Refused(_) -> [layout.problem("The server didn't end that")]
-          Idle | Confirming(_) | Working -> []
-        },
-      ])
+pub fn facts(
+  session: ActiveSession,
+  now: Timestamp,
+  local_offset: Duration,
+) -> List(#(String, Element(message))) {
+  [
+    #("Created", html.text(date.describe_age(session.created, now))),
+    #("Expires", html.text(date.describe(session.expires, local_offset))),
+    ..case session.scopes {
+      Some(scopes) -> [#("Scopes", permission.view(scopes))]
+      None -> []
     }
-  })
+  ]
+}
+
+pub fn view(model: Model) -> Element(Message) {
+  layout.page([
+    layout.title_section("sessions", [
+      case model.sessions {
+        Loading -> layout.block([layout.loading(3)])
+        Failed(problem:) -> layout.block([layout.failure(problem)])
+        Loaded(value: sessions) ->
+          layout.panels([
+            #(
+              "sessions",
+              layout.panel([layout.block(view_sessions(sessions, model))]),
+            ),
+          ])
+      },
+    ]),
+  ])
+}
+
+fn view_sessions(
+  sessions: List(ActiveSession),
+  model: Model,
+) -> List(Element(Message)) {
+  let #(current, others) =
+    list.partition(sessions, fn(session) { session.is_current })
+  let listed = list.append(current, others)
+
+  list.flatten([
+    case listed {
+      [] -> [layout.note("No sessions", [])]
+      [_, ..] -> [
+        keyed.fragment(
+          list.map(listed, fn(session) {
+            #(session.id, view_session(session, model))
+          }),
+        ),
+      ]
+    },
+    case listed, model.action {
+      [_, _, ..], Confirming(target: OtherSessions) -> [
+        confirmation.view(
+          question: "End all?",
+          consequence: "They will have to sign in again.",
+          accept: "End all sessions",
+          on_cancel: UserCancelledEnd(OtherSessions),
+          on_accept: UserConfirmedEnd(OtherSessions),
+        ),
+      ]
+      [_, _, ..], Idle
+      | [_, _, ..], Working
+      | [_, _, ..], Refused(_)
+      | [_, _, ..], Confirming(target: OneSession(_))
+      -> [
+        layout.actions_row([
+          html.button(
+            [
+              attribute.id(end_button_id(OtherSessions)),
+              attribute.class("action"),
+              attribute.disabled(model.action == Working),
+              event.on_click(UserClickedEnd(OtherSessions)),
+            ],
+            [html.text("End all sessions")],
+          ),
+        ]),
+      ]
+      [], _ | [_], _ -> []
+    },
+    case model.action {
+      Refused(target: OneSession(_)) -> [
+        layout.problem("Revoking the session failed"),
+      ]
+      Refused(target: OtherSessions) -> [
+        layout.problem("Revoking the sessions failed"),
+      ]
+      Idle | Confirming(_) | Working -> []
+    },
+  ])
 }
 
 fn view_session(session: ActiveSession, model: Model) -> Element(Message) {
   let target = OneSession(session:)
   let name = option.unwrap(session.app, "Password sign-in")
-  let dates =
-    "since "
-    <> date.describe(session.created, model.local_offset)
-    <> " \u{00B7} expires "
-    <> date.describe(session.expires, model.local_offset)
-  let kind = case session.is_current, session.app {
-    True, _ -> "This session"
-    False, Some(_) -> "App"
-    False, None -> "Direct"
-  }
 
   case model.action == Confirming(target:) {
     True ->
@@ -243,16 +260,10 @@ fn view_session(session: ActiveSession, model: Model) -> Element(Message) {
       )
 
     False ->
-      layout.row(
-        tone: layout.Plain,
-        name:,
-        details: case model.filter {
-          Everything -> [
-            html.text(kind <> " "),
-            layout.dim("\u{00B7} " <> dates),
-          ]
-          ThroughApps -> [layout.dim(dates)]
-        },
+      layout.item(
+        name: Some(name),
+        state: state(session),
+        facts: facts(session, model.now, model.local_offset),
         actions: [
           case session.is_current {
             True ->

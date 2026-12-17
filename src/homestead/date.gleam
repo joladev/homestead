@@ -36,6 +36,28 @@ pub fn describe_moment_with_year(
   <> time_of_day(timestamp, offset)
 }
 
+pub fn describe_age(since: Timestamp, now: Timestamp) -> String {
+  case duration.approximate(timestamp.difference(since, now)) {
+    #(_, duration.Nanosecond)
+    | #(_, duration.Microsecond)
+    | #(_, duration.Millisecond)
+    | #(_, duration.Second) -> "just now"
+    #(amount, duration.Minute) -> ago(amount, "minute")
+    #(amount, duration.Hour) -> ago(amount, "hour")
+    #(amount, duration.Day) -> ago(amount, "day")
+    #(amount, duration.Week) -> ago(amount, "week")
+    #(amount, duration.Month) -> ago(amount, "month")
+    #(amount, duration.Year) -> ago(amount, "year")
+  }
+}
+
+fn ago(amount: Int, unit: String) -> String {
+  case amount {
+    1 -> "1 " <> unit <> " ago"
+    _ -> int.to_string(amount) <> " " <> unit <> "s ago"
+  }
+}
+
 pub fn decoder() -> Decoder(Timestamp) {
   use text <- decode.then(decode.string)
 

@@ -702,6 +702,107 @@ a.entry-row:focus-visible {
     padding-top: var(--space-2);
 }
 
+.panels {
+    display: grid;
+    gap: var(--space-3);
+    margin-top: var(--space-1);
+}
+
+.panel {
+    padding: var(--space-3);
+    background: var(--raised);
+}
+
+.panel > header {
+    margin-bottom: var(--space-3);
+}
+
+.panel > header > h2 {
+    font-size: 21px;
+    overflow-wrap: anywhere;
+}
+
+.panel > header > p {
+    margin: 0;
+    font-size: 15px;
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+}
+
+.group + .group {
+    margin-top: var(--space-3);
+}
+
+.group > h3 {
+    font-size: 17px;
+    color: var(--text);
+}
+
+.item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px dashed var(--line);
+}
+
+.item > div > p {
+    margin: 0 0 var(--space-1);
+    font-weight: 600;
+    color: var(--text-strong);
+}
+
+.item > div > p > .state {
+    font-weight: 400;
+    color: var(--good);
+}
+
+.item > div > p > .state:not(:first-child) {
+    margin-left: var(--space-1);
+}
+
+.item dl {
+    display: grid;
+    grid-template-columns: 80px minmax(0, 1fr);
+    gap: 0 var(--space-2);
+    margin: 0;
+}
+
+.item dt {
+    color: var(--text-dim);
+}
+
+.item dd {
+    min-width: 0;
+    margin: 0;
+}
+
+.item > .actions {
+    display: flex;
+    gap: var(--space-1);
+}
+
+.item .disclosure > summary::before {
+    content: "\25B8";
+    display: inline-block;
+    width: var(--space-2);
+    color: var(--text-dim);
+}
+
+.item .disclosure[open] > summary::before {
+    content: "\25BE";
+}
+
+.prompted {
+    margin-top: var(--space-2);
+}
+
+.item .collections > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .row.record {
     min-height: 44px;
     text-decoration: none;
@@ -1585,6 +1686,26 @@ input:disabled {
 
     .row > .details > .action {
         margin-top: var(--space-1);
+    }
+
+    .panel {
+        padding: var(--space-2);
+    }
+
+    .item {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .item > .actions {
+        margin-top: var(--space-2);
+    }
+
+    .item > .actions > .action {
+        flex: 1;
+    }
+
+    .item dd:has(> .disclosure[open]) {
+        grid-column: 1 / -1;
     }
 
     .row > .actions {

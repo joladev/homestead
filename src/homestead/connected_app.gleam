@@ -1,210 +1,276 @@
-import gleam/int
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/time/duration.{type Duration}
-import gleam/uri.{Uri}
+import gleam/time/timestamp.{type Timestamp}
 import homestead/active_session
 import homestead/browser
 import homestead/confirmation
 import homestead/layout
-import homestead/remote.{type Remote, Failed, Loading}
+import homestead/permission
+import homestead/remote.{type Remote, Failed, Loaded, Loading}
 import homestead/session.{type Departure, type Session}
-import homestead/tranquil.{type Problem, type RememberedApp}
+import homestead/tranquil.{type ActiveSession, type ConnectedApp, type Problem}
 import lustre/attribute
 import lustre/effect.{type Effect}
 import lustre/element.{type Element}
 import lustre/element/html
+import lustre/element/keyed
 import lustre/event
 
 pub opaque type Model {
   Model(
     session: Session,
-    sessions: active_session.Model,
-    remembered: Remembered,
-    forgetting: Forgetting,
+    local_offset: Duration,
+    now: Timestamp,
+    apps: Remote(List(ConnectedApp)),
+    action: Action,
+    has_signed_out: Bool,
   )
 }
 
-type Forgetting {
-  NotForgetting
-  ConfirmingForget(app: RememberedApp)
-  Forgetting
+type Action {
+  Idle
+  Confirming(target: Target)
+  Working
+  Refused(target: Target)
 }
 
-type Remembered {
-  NotSupported
-  Remembered(apps: Remote(List(RememberedApp)))
+type Target {
+  Choices(app: ConnectedApp)
+  OneSession(session: ActiveSession)
 }
 
 pub fn init(
   session: Session,
   local_offset: Duration,
+  now: Timestamp,
 ) -> #(Model, Effect(Message)) {
-  let #(sessions, effect) =
-    active_session.init(session, local_offset, active_session.ThroughApps)
-
   #(
     Model(
       session:,
-      sessions:,
-      remembered: Remembered(apps: Loading),
-      forgetting: NotForgetting,
+      local_offset:,
+      now:,
+      apps: Loading,
+      action: Idle,
+      has_signed_out: False,
     ),
-    effect.batch([
-      effect.map(effect, SessionsProducedMessage),
-      load_remembered(session),
-    ]),
+    load(session),
   )
 }
 
 pub fn departure(model: Model) -> Option(Departure) {
-  active_session.departure(model.sessions)
+  case model.has_signed_out {
+    True -> Some(session.SignedOut)
+    False -> None
+  }
 }
 
 pub opaque type Message {
-  SessionsProducedMessage(active_session.Message)
-  ServerReturnedRememberedApps(result: Result(List(RememberedApp), Problem))
-  UserClickedForget(app: RememberedApp)
-  UserCancelledForget(app: RememberedApp)
-  UserConfirmedForget(app: RememberedApp)
-  ServerForgotApp(result: Result(Nil, Problem))
+  ServerReturnedApps(result: Result(List(ConnectedApp), Problem))
+  UserClicked(target: Target)
+  UserCancelled(target: Target)
+  UserConfirmed(target: Target)
+  UserClickedSignOut
+  ServerChangedApp(target: Target, result: Result(Nil, Problem))
+  ServerSignedOut
 }
 
 pub fn update(model: Model, message: Message) -> #(Model, Effect(Message)) {
   case message {
-    SessionsProducedMessage(message) -> {
-      let #(sessions, effect) = active_session.update(model.sessions, message)
-
-      #(Model(..model, sessions:), effect.map(effect, SessionsProducedMessage))
-    }
-
-    ServerReturnedRememberedApps(result: Error(tranquil.Problem(
-      reason: tranquil.Refused("MethodNotImplemented", _),
-      ..,
-    ))) -> #(Model(..model, remembered: NotSupported), effect.none())
-
-    ServerReturnedRememberedApps(result:) -> #(
+    ServerReturnedApps(result:) -> #(
       Model(
         ..model,
-        remembered: Remembered(apps: remote.from_result(result)),
-        forgetting: NotForgetting,
+        apps: remote.from_result(result),
+        action: case model.action {
+          Working -> Idle
+          Idle | Confirming(_) | Refused(_) -> model.action
+        },
       ),
       effect.none(),
     )
 
-    UserClickedForget(app:) -> #(
-      Model(..model, forgetting: ConfirmingForget(app:)),
+    UserClicked(target:) -> #(
+      Model(..model, action: Confirming(target:)),
       confirmation.focus_cancel(),
     )
 
-    UserCancelledForget(app:) -> #(
-      Model(..model, forgetting: NotForgetting),
-      browser.focus(forget_button_id(app)),
+    UserCancelled(target:) -> #(
+      Model(..model, action: Idle),
+      browser.focus(button_id(target)),
     )
 
-    UserConfirmedForget(app:) -> #(
-      Model(..model, forgetting: Forgetting),
+    UserConfirmed(target:) -> #(
+      Model(..model, action: Working),
       tranquil.perform(
         model.session,
-        tranquil.forget_remembered_app(app.client_id),
-        ServerForgotApp,
+        case target {
+          Choices(app:) -> tranquil.forget_app_choices(app.client_id)
+          OneSession(session:) -> tranquil.end_session(session.id)
+        },
+        ServerChangedApp(target, _),
       ),
     )
 
-    ServerForgotApp(result: Ok(Nil)) -> #(model, load_remembered(model.session))
+    UserClickedSignOut -> #(
+      Model(..model, action: Working),
+      sign_out(model.session),
+    )
 
-    ServerForgotApp(result: Error(problem)) -> #(
-      Model(
-        ..model,
-        remembered: Remembered(apps: Failed(problem:)),
-        forgetting: NotForgetting,
-      ),
+    ServerChangedApp(target: _, result: Ok(Nil)) -> #(
+      model,
+      load(model.session),
+    )
+
+    ServerChangedApp(target:, result: Error(_)) -> #(
+      Model(..model, action: Refused(target:)),
       effect.none(),
     )
+
+    ServerSignedOut -> #(Model(..model, has_signed_out: True), effect.none())
   }
 }
 
-fn forget_button_id(app: RememberedApp) -> String {
-  "forget-" <> app.client_id
-}
-
-fn load_remembered(session: Session) -> Effect(Message) {
-  tranquil.load(
-    session,
-    tranquil.remembered_apps(),
-    ServerReturnedRememberedApps,
-  )
-}
-
-pub fn describe_app(client_id: String) -> String {
-  case uri.parse(client_id) {
-    Ok(Uri(host: Some("localhost"), ..))
-    | Ok(Uri(host: Some("127.0.0.1"), ..)) -> "Localhost App"
-    Ok(Uri(host: Some(host), ..)) -> host
-    Ok(Uri(host: None, ..)) | Error(Nil) -> client_id
+fn button_id(target: Target) -> String {
+  case target {
+    Choices(app:) -> "forget-" <> app.client_id
+    OneSession(session:) -> "end-" <> session.id
   }
+}
+
+fn load(session: Session) -> Effect(Message) {
+  tranquil.load(session, tranquil.connected_apps(), ServerReturnedApps)
+}
+
+fn sign_out(session: Session) -> Effect(Message) {
+  browser.await(fn() { session.end(session) }, fn(_) { ServerSignedOut })
 }
 
 pub fn view(model: Model) -> Element(Message) {
   layout.page([
     layout.title_section("apps", [
-      active_session.view_list(model.sessions)
-      |> element.map(SessionsProducedMessage),
+      case model.apps {
+        Loading -> layout.block([layout.loading(3)])
+        Failed(problem:) -> layout.block([layout.failure(problem)])
+        Loaded(value: []) ->
+          layout.block([
+            layout.note("No apps are connected to your account.", []),
+          ])
+        Loaded(value: apps) ->
+          layout.panels(
+            list.map(apps, fn(app) { #(app.client_id, view_app(app, model)) }),
+          )
+      },
     ]),
-    case model.remembered {
-      NotSupported | Remembered(apps: Loading) -> element.none()
-
-      Remembered(apps:) ->
-        layout.section("remembered", [
-          layout.block({
-            use apps <- layout.rows(apps, placeholders: 1)
-
-            layout.listing(
-              empty: "No remembered apps",
-              rows: list.map(apps, fn(item) {
-                #(item.client_id, view_app(item, model.forgetting))
-              }),
-              actions: [],
-            )
-          }),
-        ])
-    },
   ])
 }
 
-fn view_app(app: RememberedApp, forgetting: Forgetting) -> Element(Message) {
-  let name = describe_app(app.client_id)
-  let permissions = case list.length(app.scopes) {
-    1 -> "1 permission"
-    count -> int.to_string(count) <> " permissions"
-  }
+fn view_app(app: ConnectedApp, model: Model) -> Element(Message) {
+  layout.panel([
+    layout.panel_heading(app.name, app.client_id),
+    layout.group("Remembered choices", view_choices(app, model)),
+    layout.group("Sessions", case app.sessions {
+      [] -> [layout.note("No sessions", [])]
+      [_, ..] -> [
+        keyed.fragment(
+          list.map(app.sessions, fn(session) {
+            #(session.id, element.fragment(view_session(app, session, model)))
+          }),
+        ),
+      ]
+    }),
+  ])
+}
 
-  case forgetting == ConfirmingForget(app:) {
-    True ->
+fn view_choices(app: ConnectedApp, model: Model) -> List(Element(Message)) {
+  let target = Choices(app:)
+
+  case app.remembered, model.action == Confirming(target:) {
+    [], _ -> [layout.note("This app asks for your consent every time.", [])]
+
+    [_, ..], True -> [
       confirmation.view(
         question: "Forget?",
-        consequence: name <> " will ask for permission again.",
+        consequence: app.name <> " will ask for permission again.",
         accept: "Forget",
-        on_cancel: UserCancelledForget(app),
-        on_accept: UserConfirmedForget(app),
-      )
+        on_cancel: UserCancelled(target),
+        on_accept: UserConfirmed(target),
+      ),
+    ]
 
-    False ->
-      layout.row(
-        tone: layout.Plain,
-        name:,
-        details: [html.text(permissions)],
+    [_, ..], False -> [
+      layout.item(
+        name: None,
+        state: None,
+        facts: [#("Scopes", permission.view(app.remembered))],
+        actions: [button(target, "Forget", model)],
+      ),
+      ..refusal(model, target, "Clearing the remembered choices failed")
+    ]
+  }
+}
+
+fn view_session(
+  app: ConnectedApp,
+  session: ActiveSession,
+  model: Model,
+) -> List(Element(Message)) {
+  let target = OneSession(session:)
+
+  case model.action == Confirming(target:) {
+    True -> [
+      confirmation.view(
+        question: "End?",
+        consequence: app.name <> " will have to sign in again.",
+        accept: "End session",
+        on_cancel: UserCancelled(target),
+        on_accept: UserConfirmed(target),
+      ),
+    ]
+
+    False -> [
+      layout.item(
+        name: None,
+        state: active_session.state(session),
+        facts: active_session.facts(session, model.now, model.local_offset),
         actions: [
-          html.button(
-            [
-              attribute.id(forget_button_id(app)),
-              attribute.class("action"),
-              attribute.disabled(forgetting == Forgetting),
-              event.on_click(UserClickedForget(app)),
-            ],
-            [html.text("Forget")],
-          ),
+          case session.is_current {
+            True ->
+              html.button(
+                [
+                  attribute.class("action"),
+                  attribute.disabled(model.action == Working),
+                  event.on_click(UserClickedSignOut),
+                ],
+                [html.text("Sign out")],
+              )
+            False -> button(target, "End", model)
+          },
         ],
-      )
+      ),
+      ..refusal(model, target, "Revoking the session failed")
+    ]
+  }
+}
+
+fn button(target: Target, label: String, model: Model) -> Element(Message) {
+  html.button(
+    [
+      attribute.id(button_id(target)),
+      attribute.class("action"),
+      attribute.disabled(model.action == Working),
+      event.on_click(UserClicked(target)),
+    ],
+    [html.text(label)],
+  )
+}
+
+fn refusal(
+  model: Model,
+  target: Target,
+  failure: String,
+) -> List(Element(Message)) {
+  case model.action == Refused(target:) {
+    True -> [layout.problem(failure)]
+    False -> []
   }
 }

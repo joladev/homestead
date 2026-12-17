@@ -312,6 +312,85 @@ pub fn hint(
   ])
 }
 
+pub fn panels(panels: List(#(String, Element(message)))) -> Element(message) {
+  keyed.div([attribute.class("panels")], panels)
+}
+
+pub fn panel(content: List(Element(message))) -> Element(message) {
+  html.section([attribute.class("panel")], content)
+}
+
+pub fn panel_heading(title: String, detail: String) -> Element(message) {
+  html.header([], [
+    html.h2([], [html.text(title)]),
+    html.p([], [html.text(detail)]),
+  ])
+}
+
+pub fn group(title: String, rows: List(Element(message))) -> Element(message) {
+  html.div([attribute.class("group")], [
+    html.h3([], [html.text(title)]),
+    block(rows),
+  ])
+}
+
+pub fn item(
+  name name: Option(String),
+  state state: Option(String),
+  facts facts: List(#(String, Element(message))),
+  actions actions: List(Element(message)),
+) -> Element(message) {
+  let heading =
+    option.values([
+      option.map(name, fn(name) { html.span([], [html.text(name)]) }),
+      option.map(state, fn(state) {
+        html.span([attribute.class("state")], [html.text(state)])
+      }),
+    ])
+
+  html.div([attribute.class("item")], [
+    html.div([], [
+      case heading {
+        [] -> element.none()
+        [_, ..] -> html.p([], heading)
+      },
+      html.dl(
+        [],
+        list.flat_map(facts, fn(fact) {
+          let #(label, value) = fact
+
+          [html.dt([], [html.text(label)]), html.dd([], [value])]
+        }),
+      ),
+    ]),
+    html.div([attribute.class("actions")], actions),
+  ])
+}
+
+pub fn disclosure(
+  fact fact: String,
+  detail detail: List(Element(message)),
+) -> Element(message) {
+  html.details([attribute.class("disclosure")], [
+    html.summary([], [html.span([attribute.class("fact")], [html.text(fact)])]),
+    ..detail
+  ])
+}
+
+pub fn prompted_block(
+  prompt: String,
+  rows: List(Element(message)),
+) -> Element(message) {
+  html.div([attribute.class("prompted")], [
+    html.h4([attribute.class("prompt")], [html.text(prompt)]),
+    block(rows),
+  ])
+}
+
+pub fn code_lines(lines: List(Element(message))) -> Element(message) {
+  html.span([attribute.class("lines collections")], lines)
+}
+
 pub fn note(text: String, actions: List(Element(message))) -> Element(message) {
   html.div([attribute.class("row note")], [
     html.span([attribute.class("details")], [html.text(text)]),

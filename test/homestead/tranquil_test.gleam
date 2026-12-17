@@ -8,11 +8,11 @@ import gleam/result
 import gleam/string
 import gleam/time/timestamp
 import homestead/tranquil.{
-  Account, ActiveSession, AuthenticatorCode, ChannelUsername, ContactPreferences,
-  Discord, Email, LinkedAccount, LogEntry, LogPage, MediaPage, NeedsApproval,
-  NeedsAuthenticatorCode, NeedsSentCode, NeedsVerification, OtherChannel,
-  OtherSoftware, Passkey, Password, RecordPage, RememberedApp, RepoRecord, Sent,
-  SentMessage, Server, Signal, SignedIn, Telegram, Tranquil,
+  Account, ActiveSession, AuthenticatorCode, ChannelUsername, ConnectedApp,
+  ContactPreferences, Discord, Email, LinkedAccount, LogEntry, LogPage,
+  MediaPage, NeedsApproval, NeedsAuthenticatorCode, NeedsSentCode,
+  NeedsVerification, OtherChannel, OtherSoftware, Passkey, Password, RecordPage,
+  RepoRecord, Sent, SentMessage, Server, Signal, SignedIn, Telegram, Tranquil,
 }
 
 pub fn a_tranquil_health_answer_gives_its_version_test() {
@@ -62,19 +62,33 @@ pub fn a_session_through_an_app_names_the_app_test() {
       created:,
       expires:,
       is_current: True,
+      scopes: None,
     )
   assert direct.app == None
 }
 
-pub fn remembered_apps_carry_their_permissions_test() {
+pub fn a_connected_app_has_its_remembered_scopes_and_sessions_test() {
   let body =
-    "{\"choices\":[{\"clientId\":\"https://fieldnotes.example/client.json\",\"scopes\":[\"atproto\",\"repo:*\"]}]}"
+    "{\"apps\":[{\"clientId\":\"https://fieldnotes.example/client.json\",\"clientName\":\"fieldnotes.example\",\"rememberedScopes\":[\"atproto\",\"repo:*\"],\"sessions\":[{\"id\":\"oauth:7\",\"sessionType\":\"oauth\",\"clientName\":\"fieldnotes.example\",\"createdAt\":\"2026-11-20T10:00:00+00:00\",\"expiresAt\":\"2026-12-04T10:00:00+00:00\",\"isCurrent\":false,\"scopes\":[\"atproto\",\"repo:*\"]}]}]}"
+  let assert Ok(created) = timestamp.parse_rfc3339("2026-11-20T10:00:00Z")
+  let assert Ok(expires) = timestamp.parse_rfc3339("2026-12-04T10:00:00Z")
 
-  assert tranquil.parse(tranquil.remembered_apps(), body)
+  assert tranquil.parse(tranquil.connected_apps(), body)
     == Ok([
-      RememberedApp(
+      ConnectedApp(
         client_id: "https://fieldnotes.example/client.json",
-        scopes: ["atproto", "repo:*"],
+        name: "fieldnotes.example",
+        remembered: ["atproto", "repo:*"],
+        sessions: [
+          ActiveSession(
+            id: "oauth:7",
+            app: Some("fieldnotes.example"),
+            created:,
+            expires:,
+            is_current: False,
+            scopes: Some(["atproto", "repo:*"]),
+          ),
+        ],
       ),
     ])
 }

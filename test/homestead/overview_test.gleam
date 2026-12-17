@@ -43,5 +43,6 @@ fn session(id: String, app: Option(String)) -> ActiveSession {
     created: timestamp.from_unix_seconds(0),
     expires: timestamp.from_unix_seconds(0),
     is_current: False,
+    scopes: None,
   )
 }

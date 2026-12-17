@@ -1,7 +1,6 @@
 import gleam/time/calendar
 import gleam/time/duration
 import gleam/time/timestamp
-import homestead/connected_app
 import homestead/date
 
 pub fn a_date_is_the_day_and_short_month_test() {
@@ -11,9 +10,12 @@ pub fn a_date_is_the_day_and_short_month_test() {
   assert date.describe(late_evening, duration.hours(1)) == "21 Nov"
 }
 
-pub fn an_app_is_named_by_its_host_test() {
-  assert connected_app.describe_app("https://fieldnotes.example/client.json")
-    == "fieldnotes.example"
-  assert connected_app.describe_app("http://localhost?scope=atproto")
-    == "Localhost App"
+pub fn an_age_is_the_largest_whole_unit_test() {
+  let now = timestamp.from_unix_seconds(1_000_000)
+  let before = fn(seconds) { timestamp.from_unix_seconds(1_000_000 - seconds) }
+
+  assert date.describe_age(before(30), now) == "just now"
+  assert date.describe_age(before(60), now) == "1 minute ago"
+  assert date.describe_age(before(26 * 3600), now) == "1 day ago"
+  assert date.describe_age(before(3 * 86_400), now) == "3 days ago"
 }
