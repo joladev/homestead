@@ -1,4 +1,4 @@
-FROM ghcr.io/gleam-lang/gleam:v1.19.1-erlang-alpine AS build
+FROM ghcr.io/gleam-lang/gleam:v1.20.0-erlang-alpine AS build
 
 RUN apk add --no-cache git libgcc libstdc++ nodejs npm
 
